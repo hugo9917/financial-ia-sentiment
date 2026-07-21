@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: stg_news
+    description: >
+      Noticias limpias y tipadas, con categoria de sentimiento derivada.
+      Grano: un articulo.
+    columns:
+      - name: news_id
+        description: "Identificador del articulo. Grano del modelo."
+        tests:
+          - unique
+          - not_null
+      - name: title
+        description: "Titular normalizado (trim, cadena vacia a NULL)."
+        tests:
+          - not_null
+      - name: published_at
+        tests:
+          - not_null
+      - name: published_hour
+        description: "published_at truncado a la hora. Clave de join temporal."
+        tests:
+          - not_null
+      - name: sentiment_score
+        tests:
+          - not_null
+      - name: sentiment_category
+        description: "positive / neutral / negative segun los umbrales del proyecto."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['positive', 'neutral', 'negative']
+
+  - name: stg_stock_prices
+    description: >
+      Serie OHLCV limpia por simbolo. Grano: una observacion de precio por
+      simbolo y timestamp.
+    columns:
+      - name: stock_price_id
+        tests:
+          - unique
+          - not_null
+      - name: symbol
+        tests:
+          - not_null
+      - name: price_at
+        tests:
+          - not_null
+      - name: price_hour
+        description: "price_at truncado a la hora. Clave de join temporal."
+        tests:
+          - not_null
+      - name: close_price
+        description: "Cierre del intervalo. Garantizado > 0 por el filtro de staging."
+        tests:
+          - not_null
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - symbol
+            - price_at

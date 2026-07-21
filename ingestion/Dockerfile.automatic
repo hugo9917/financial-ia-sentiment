@@ -1,0 +1,36 @@
+FROM python:3.11-slim
+
+# Establecer directorio de trabajo
+WORKDIR /app
+
+# Instalar dependencias del sistema
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copiar requirements e instalar dependencias Python
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copiar scripts de ingesta
+COPY *.py .
+
+# Crear directorio para logs
+RUN mkdir -p /app/logs
+
+# Variables de entorno
+ENV PYTHONUNBUFFERED=1
+ENV PG_HOST=db
+ENV PG_DB=financial_sentiment
+ENV PG_USER=postgres
+ENV PG_PASSWORD=password
+ENV PG_PORT=5432
+
+# Script de entrada
+COPY entrypoint_automatic.sh .
+RUN chmod +x entrypoint_automatic.sh
+
+# Comando por defecto
+CMD ["./entrypoint_automatic.sh"]
+

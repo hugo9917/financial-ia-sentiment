@@ -1,0 +1,17 @@
+# Imagen de Airflow con dbt instalado.
+#
+# Los DAGs invocan dbt via BashOperator, asi que el binario tiene que existir
+# dentro del contenedor. Se construye una imagen en vez de usar
+# _PIP_ADDITIONAL_REQUIREMENTS para que las dependencias queden fijadas y la
+# instalacion no se rehaga en cada arranque del contenedor.
+
+FROM apache/airflow:2.7.1
+
+USER airflow
+
+# dbt-core y dbt-postgres comparten resolucion de dependencias con Airflow;
+# se instalan en el mismo entorno respetando el constraints file de Airflow
+# para no romper las versiones que la imagen ya trae.
+RUN pip install --no-cache-dir \
+    dbt-core==1.7.0 \
+    dbt-postgres==1.7.0

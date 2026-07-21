@@ -1,0 +1,8 @@
+dbt-core==1.7.0
+dbt-postgres==1.7.0
+psycopg2-binary==2.9.9
+
+# dbt-core 1.7.x usa MessageToJson(including_default_value_fields=...), argumento
+# que protobuf 5 renombro. Sin este pin, cualquier comando dbt completa su
+# trabajo y despues crashea al emitir el reporte final de recursos.
+protobuf>=4.25.0,<5.0.0

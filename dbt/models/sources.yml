@@ -1,0 +1,80 @@
+version: 2
+
+sources:
+  - name: financial
+    description: >
+      Tablas crudas en PostgreSQL, pobladas por los scripts de ingesta
+      (ingestion/yahoo_finance_ingestion.py, ingestion/real_news_ingestion.py)
+      orquestados por el DAG financial_data_pipeline.
+    database: financial_sentiment
+    schema: public
+
+    # La ingesta corre cada hora; si pasan mas de 6 horas sin datos nuevos
+    # algo se rompio aguas arriba y `dbt source freshness` lo marca.
+    loaded_at_field: created_at
+    freshness:
+      warn_after: {count: 6, period: hour}
+      error_after: {count: 24, period: hour}
+
+    tables:
+      - name: news_with_sentiment
+        description: >
+          Noticias financieras con score de sentimiento calculado en la ingesta
+          via TextBlob. Una fila por articulo.
+        columns:
+          - name: id
+            description: "Clave primaria autoincremental."
+            tests:
+              - unique
+              - not_null
+          - name: title
+            description: "Titular del articulo."
+            tests:
+              - not_null
+          - name: published_at
+            description: "Momento de publicacion reportado por la fuente."
+            tests:
+              - not_null
+          - name: sentiment_score
+            description: "Polaridad en el rango [-1, 1]. Negativo = bajista."
+            tests:
+              - dbt_utils.accepted_range:
+                  min_value: -1
+                  max_value: 1
+                  inclusive: true
+          - name: sentiment_subjectivity
+            description: "Subjetividad en el rango [0, 1]. 0 = objetivo."
+            tests:
+              - dbt_utils.accepted_range:
+                  min_value: 0
+                  max_value: 1
+                  inclusive: true
+          - name: symbol
+            description: >
+              Ticker asociado. Puede ser NULL: buena parte de las noticias son
+              de mercado general y no se atribuyen a un simbolo concreto.
+
+      - name: stock_prices
+        description: >
+          Series OHLCV por simbolo y timestamp, ingestadas desde Yahoo Finance
+          y Alpha Vantage. Deduplicadas por (symbol, timestamp) via ON CONFLICT.
+        columns:
+          - name: symbol
+            description: "Ticker (AAPL, GOOGL, ...)."
+            tests:
+              - not_null
+          - name: timestamp
+            description: "Momento de la observacion de precio."
+            tests:
+              - not_null
+          - name: close
+            description: "Precio de cierre del intervalo."
+            tests:
+              - not_null
+          - name: volume
+            description: "Volumen negociado en el intervalo."
+        tests:
+          - dbt_utils.unique_combination_of_columns:
+              combination_of_columns:
+                - symbol
+                - timestamp

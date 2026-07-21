@@ -1,0 +1,91 @@
+version: 2
+
+models:
+  - name: fct_sentiment_price_hourly
+    description: >
+      Tabla de hechos por simbolo y hora: vela OHLCV cruzada contra la senal de
+      sentimiento de mercado de esa hora, mas los valores rezagados una hora.
+      Reemplaza la tarea update_correlation_table del DAG.
+    columns:
+      - name: sentiment_price_hourly_id
+        description: "Surrogate key sobre (symbol, hour)."
+        tests:
+          - unique
+          - not_null
+      - name: symbol
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_stock_prices')
+              field: symbol
+      - name: hour
+        tests:
+          - not_null
+      - name: price_points
+        description: "Observaciones intra-hora agregadas en la vela."
+        tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 1
+              inclusive: true
+      - name: hour_close_price
+        tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: 0
+              inclusive: false
+      - name: max_high_price
+        description: "Maximo de la hora. Nunca puede ser menor al minimo."
+        tests:
+          - not_null
+      - name: has_news_coverage
+        description: "Distingue ausencia de noticias de sentimiento neutro."
+        tests:
+          - not_null
+      - name: avg_sentiment_score
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: -1
+              max_value: 1
+              inclusive: true
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - symbol
+            - hour
+      # Invariante de la vela: el maximo de la hora no puede quedar por debajo
+      # del minimo. Si falla, la agregacion o la fuente estan corruptas.
+      - dbt_utils.expression_is_true:
+          expression: "max_high_price >= min_low_price"
+
+  - name: agg_sentiment_correlation_by_symbol
+    description: >
+      Una fila por simbolo con los coeficientes de correlacion entre sentimiento
+      y retorno, contemporaneo y rezagado, mas el flag de significancia.
+    columns:
+      - name: symbol
+        description: "Grano del modelo."
+        tests:
+          - unique
+          - not_null
+      - name: total_hours
+        tests:
+          - not_null
+      - name: corr_sentiment_return_same_hour
+        description: >
+          Coeficiente de Pearson. NULL si no hay al menos dos pares validos.
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: -1
+              max_value: 1
+              inclusive: true
+      - name: corr_sentiment_return_lagged
+        description: "Coeficiente con el sentimiento rezagado una hora."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: -1
+              max_value: 1
+              inclusive: true
+      - name: is_correlation_significant
+        tests:
+          - not_null

@@ -1,0 +1,312 @@
+services:
+  # =============================================================================
+  # BASE DE DATOS POSTGRESQL
+  # =============================================================================
+  db:
+    image: postgres:15-alpine
+    container_name: financial_sentiment_db
+    environment:
+      POSTGRES_DB: financial_sentiment
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+      - ./postgresql.conf:/etc/postgresql/postgresql.conf
+      # Montado, no auto-ejecutado: el seed de desarrollo se corre a mano
+      # (ver README) para que nunca entre solo en un entorno que no sea local.
+      - ./scripts:/scripts:ro
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - financial_network
+
+  # =============================================================================
+  # CACHÉ REDIS
+  # =============================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: financial_sentiment_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - financial_network
+
+  # =============================================================================
+  # BACKEND FASTAPI (MÚLTIPLES INSTANCIAS)
+  # =============================================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: production
+    container_name: financial_sentiment_backend
+    environment:
+      - ENVIRONMENT=production
+      - LOG_LEVEL=info
+      - DATABASE_URL=postgresql://postgres:password@db:5432/financial_sentiment
+      - DB_HOST=db
+      - REDIS_URL=redis://redis:6379
+      - CACHE_ENABLED=true
+      - RATE_LIMITING_ENABLED=true
+      - JWT_SECRET_KEY=your-super-secret-jwt-key-change-in-production
+      - JWT_ALGORITHM=HS256
+      - ACCESS_TOKEN_EXPIRE_MINUTES=30
+      - REFRESH_TOKEN_EXPIRE_DAYS=7
+      # CORS_ORIGINS se maneja por defecto en config.py
+      - WEBSOCKET_ENABLED=true
+      - WEBSOCKET_UPDATE_INTERVAL=30
+      - WEBSOCKET_MAX_CONNECTIONS=100
+      - ALERT_SENTIMENT_THRESHOLD=-0.5
+      - ALERT_VOLATILITY_THRESHOLD=0.1
+      - ALERT_CORRELATION_THRESHOLD=0.3
+      - ALERT_SENTIMENT_SPIKE_THRESHOLD=0.8
+      - ENABLE_EMAIL_ALERTS=false
+      - ENABLE_WEBHOOK_ALERTS=false
+      - ENABLE_SLACK_ALERTS=false
+      - ENABLE_TELEGRAM_ALERTS=false
+      - SMTP_SERVER=smtp.gmail.com
+      - SMTP_PORT=587
+      - SMTP_USERNAME=
+      - SMTP_PASSWORD=
+      - FROM_EMAIL=alerts@puertagrande.com
+      - TO_EMAILS=
+      - WEBHOOK_URLS=
+      - SLACK_WEBHOOK_URL=
+      - TELEGRAM_BOT_TOKEN=
+      - TELEGRAM_CHAT_ID=
+    volumes:
+      - ./backend:/app
+      - ./backend/logs:/app/logs
+      - ./backend/data:/app/data
+      - ./backend/cache:/app/cache
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - financial_network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    # =============================================================================
+    # FRONTEND REACT
+    # =============================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: development
+    container_name: financial_sentiment_frontend
+    environment:
+      - VITE_API_URL=http://localhost:8000
+      - NODE_ENV=production
+    depends_on:
+      - backend
+    restart: unless-stopped
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    networks:
+      - financial_network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:3000" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # =============================================================================
+  # LOAD BALANCER NGINX
+  # =============================================================================
+  nginx:
+    image: nginx:alpine
+    container_name: financial_sentiment_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/load_balancer.conf:/etc/nginx/nginx.conf
+      - ./nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+    networks:
+      - financial_network
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    healthcheck:
+      test: [ "CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # =============================================================================
+  # INGESTA AUTOMÁTICA
+  # =============================================================================
+  ingestion:
+    build:
+      context: ./ingestion
+      dockerfile: Dockerfile.automatic
+    container_name: financial_sentiment_ingestion
+    environment:
+      - PG_HOST=db
+      - PG_DB=financial_sentiment
+      - PG_USER=postgres
+      - PG_PASSWORD=password
+      - PG_PORT=5432
+      # Las claves se toman del .env (no versionado), nunca hardcodeadas.
+      # Antes tenían las claves reales en texto plano — por eso hay que rotarlas.
+      - ALPHA_VANTAGE_API_KEY=${ALPHA_VANTAGE_API_KEY}
+      - NEWS_API_KEY=${NEWS_API_KEY}
+    volumes:
+      - ./ingestion:/app
+      - ./ingestion/logs:/app/logs
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - financial_network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+  # =============================================================================
+  # AIRFLOW WEBSERVER
+  # =============================================================================
+  airflow-webserver:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    image: financial_sentiment_airflow:2.7.1
+    container_name: financial_sentiment_airflow_webserver
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://postgres:password@db:5432/airflow
+      - AIRFLOW__CORE__FERNET_KEY=your-fernet-key-here
+      - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      # Credenciales que consume el profile de dbt (dbt/profiles.yml).
+      - DB_HOST=db
+      - DB_NAME=financial_sentiment
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-password}
+      - DB_PORT=5432
+      - DBT_PROJECT_DIR=/opt/airflow/dbt
+      - DBT_PROFILES_DIR=/opt/airflow/dbt
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+      # El proyecto dbt se monta para que los DAGs puedan ejecutarlo.
+      - ./dbt:/opt/airflow/dbt
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - financial_network
+    command: webserver
+
+  # =============================================================================
+  # AIRFLOW SCHEDULER
+  # =============================================================================
+  airflow-scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    image: financial_sentiment_airflow:2.7.1
+    container_name: financial_sentiment_airflow_scheduler
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://postgres:password@db:5432/airflow
+      - AIRFLOW__CORE__FERNET_KEY=your-fernet-key-here
+      - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - DB_HOST=db
+      - DB_NAME=financial_sentiment
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-password}
+      - DB_PORT=5432
+      - DBT_PROJECT_DIR=/opt/airflow/dbt
+      - DBT_PROFILES_DIR=/opt/airflow/dbt
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+      - ./dbt:/opt/airflow/dbt
+    depends_on:
+      - airflow-webserver
+    networks:
+      - financial_network
+    command: scheduler
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  financial_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16

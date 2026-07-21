@@ -1,0 +1,33 @@
+# Profile del proyecto. Se versiona a proposito: no contiene credenciales,
+# solo referencias a variables de entorno que inyecta docker-compose.
+#
+# `dev`  -> uso local, apunta al Postgres del compose.
+# `prod` -> el que usan los DAGs; exige que las variables esten definidas y
+#           falla si faltan, en vez de caer a un default silencioso.
+
+financial_sentiment:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('DB_HOST', 'localhost') }}"
+      user: "{{ env_var('DB_USER', 'postgres') }}"
+      password: "{{ env_var('DB_PASSWORD', 'password') }}"
+      port: "{{ env_var('DB_PORT', '5432') | int }}"
+      dbname: "{{ env_var('DB_NAME', 'financial_sentiment') }}"
+      schema: public
+      threads: 4
+      connect_timeout: 10
+      retries: 1
+
+    prod:
+      type: postgres
+      host: "{{ env_var('DB_HOST') }}"
+      user: "{{ env_var('DB_USER') }}"
+      password: "{{ env_var('DB_PASSWORD') }}"
+      port: "{{ env_var('DB_PORT', '5432') | int }}"
+      dbname: "{{ env_var('DB_NAME') }}"
+      schema: public
+      threads: 4
+      connect_timeout: 10
+      retries: 2
