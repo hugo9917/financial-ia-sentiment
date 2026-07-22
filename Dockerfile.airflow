@@ -9,7 +9,7 @@
 # Variante python3.11 (no la 3.8 por defecto): alinea el runtime con el resto
 # del stack (backend y dbt son 3.11) y evita que deps modernas de la ingesta
 # —yfinance y su cadena— rompan por sintaxis de anotaciones 3.9+ en 3.8.
-FROM apache/airflow:2.7.1-python3.11
+FROM apache/airflow:3.3.0-python3.11
 
 USER airflow
 
