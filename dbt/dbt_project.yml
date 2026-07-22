@@ -38,6 +38,22 @@ vars:
   # de correlacion en agg_sentiment_correlation_by_symbol.
   min_hours_for_correlation: 30
 
+  # Ventana que reprocesa el modelo incremental fct_sentiment_price_hourly en
+  # cada corrida. 48h cubre datos que llegan tarde (noticias/precios que la
+  # fuente publica con retraso) sin reconstruir toda la historia.
+  incremental_lookback_hours: 48
+
+  # Umbrales de frescura para mart_pipeline_health. Coinciden con los de
+  # sources.yml para que el semaforo del modelo y la asercion de dbt source
+  # freshness cuenten la misma historia.
+  freshness_warn_hours: 6
+  freshness_error_hours: 24
+
+  # Ventana movil (en horas) de mart_rolling_correlation, y minimo de pares
+  # validos para reportar un coeficiente rolling.
+  rolling_correlation_window: 72
+  rolling_correlation_min_pairs: 10
+
 seeds:
   financial_sentiment:
     +column_types:

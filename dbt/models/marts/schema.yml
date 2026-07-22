@@ -61,7 +61,8 @@ models:
   - name: agg_sentiment_correlation_by_symbol
     description: >
       Una fila por simbolo con los coeficientes de correlacion entre sentimiento
-      y retorno, contemporaneo y rezagado, mas el flag de significancia.
+      y retorno (contemporaneo y rezagado), sus intervalos de confianza del 95%
+      (Fisher z), el t-statistic y la decision de significancia.
     columns:
       - name: symbol
         description: "Grano del modelo."
@@ -71,21 +72,118 @@ models:
       - name: total_hours
         tests:
           - not_null
-      - name: corr_sentiment_return_same_hour
+      - name: corr_same_hour
         description: >
-          Coeficiente de Pearson. NULL si no hay al menos dos pares validos.
+          Coeficiente de Pearson contemporaneo. NULL si hay menos de dos pares.
         tests:
           - dbt_utils.accepted_range:
               min_value: -1
               max_value: 1
               inclusive: true
-      - name: corr_sentiment_return_lagged
+      - name: corr_lagged
         description: "Coeficiente con el sentimiento rezagado una hora."
         tests:
           - dbt_utils.accepted_range:
               min_value: -1
               max_value: 1
               inclusive: true
-      - name: is_correlation_significant
+      - name: corr_lagged_ci_low
+        description: "Limite inferior del IC 95% del coeficiente rezagado."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: -1
+              max_value: 1
+              inclusive: true
+      - name: corr_lagged_ci_high
+        description: "Limite superior del IC 95% del coeficiente rezagado."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: -1
+              max_value: 1
+              inclusive: true
+      - name: is_lagged_significant
+        description: "El IC del coeficiente rezagado excluye el 0 (p < 0.05)."
         tests:
           - not_null
+      - name: has_sufficient_sample
+        description: "Hay horas con noticias suficientes para mirar el coeficiente."
+        tests:
+          - not_null
+    tests:
+      # Invariante: el coeficiente cae dentro de su propio IC.
+      - dbt_utils.expression_is_true:
+          expression: >
+            corr_lagged is null or corr_lagged_ci_low is null
+            or (corr_lagged >= corr_lagged_ci_low
+                and corr_lagged <= corr_lagged_ci_high)
+
+  - name: mart_pipeline_health
+    description: >
+      Salud del pipeline por fuente: volumen, última carga, antigüedad del dato
+      más reciente y semáforo de frescura (ok / warn / error / empty).
+    columns:
+      - name: source_name
+        description: "Tabla de origen. Grano del modelo."
+        tests:
+          - unique
+          - not_null
+          - accepted_values:
+              values: ['news_with_sentiment', 'stock_prices']
+      - name: row_count
+        tests:
+          - not_null
+      - name: freshness_status
+        description: "Semáforo de frescura derivado de hours_since_last_event."
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['ok', 'warn', 'error', 'empty']
+
+  - name: mart_rolling_correlation
+    description: >
+      Correlación rezagada sentimiento→retorno sobre ventana móvil, por símbolo
+      y hora. Muestra cómo evoluciona la relación en el tiempo.
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+      - name: hour
+        tests:
+          - not_null
+      - name: rolling_corr_lagged
+        description: "Coeficiente en la ventana. NULL si no hay pares suficientes."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: -1
+              max_value: 1
+              inclusive: true
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - symbol
+            - hour
+
+  - name: mart_sentiment_strategy_backtest
+    description: >
+      Backtest por símbolo de una señal naive de sentimiento vs buy-and-hold.
+      Cierra el arco del proyecto: de "hay correlación" a "qué habría rendido".
+    columns:
+      - name: symbol
+        description: "Grano del modelo."
+        tests:
+          - unique
+          - not_null
+      - name: total_hours
+        tests:
+          - not_null
+      - name: hours_in_market
+        description: "Horas con posición distinta de cero."
+        tests:
+          - not_null
+      - name: hit_rate_percent
+        description: "De las horas con posición, % con retorno de estrategia > 0."
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+              inclusive: true
