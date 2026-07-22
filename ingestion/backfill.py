@@ -16,6 +16,12 @@ Es idempotente: reejecutarlo actualiza las filas existentes en vez de
 duplicarlas, apoyandose en las constraints unicas del esquema.
 """
 
+# La imagen de Airflow 2.7 corre Python 3.8, que evalua las anotaciones de
+# funcion en tiempo de definicion y no soporta `list[tuple]` ni `dict | None`.
+# Este import las vuelve perezosas (strings), asi el mismo archivo corre igual
+# en 3.8 (Airflow) y en 3.11+ (backend / local).
+from __future__ import annotations
+
 import argparse
 import logging
 import os

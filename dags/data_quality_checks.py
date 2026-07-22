@@ -25,8 +25,13 @@ logger = logging.getLogger(__name__)
 DBT_PROJECT_DIR = os.getenv("DBT_PROJECT_DIR", "/opt/airflow/dbt")
 DBT_PROFILES_DIR = os.getenv("DBT_PROFILES_DIR", "/opt/airflow/dbt")
 
-# Umbrales de frescura. Si la ingesta corre cada 4 horas, mas de 6 sin datos
-# nuevos significa que algo se rompio aguas arriba.
+# Umbrales de frescura de CARGA (created_at), no de evento (published_at).
+# El pipeline corre cada 4h; si pasan mas de 6h sin cargar nada, algo se rompio.
+# Se mide la carga y no el evento a proposito: NewsAPI free publica articulos
+# con retraso, asi que medir published_at daria falsos positivos aunque la
+# ingesta este corriendo bien. La currency del evento se reporta en
+# mart_pipeline_health como señal informativa, no como gate duro. Consistente
+# con el loaded_at_field de sources.yml y con dbt source freshness.
 MAX_NEWS_AGE_HOURS = 6
 MAX_PRICE_AGE_HOURS = 6
 
@@ -81,7 +86,7 @@ def check_source_freshness(**context):
                 """
                 SELECT
                     COUNT(*),
-                    EXTRACT(EPOCH FROM (NOW() - MAX(published_at))) / 3600
+                    EXTRACT(EPOCH FROM (NOW() - MAX(created_at))) / 3600
                 FROM news_with_sentiment
                 """
             )
@@ -91,7 +96,7 @@ def check_source_freshness(**context):
                 problems.append("news_with_sentiment esta vacia")
             elif news_age_hours is not None and news_age_hours > MAX_NEWS_AGE_HOURS:
                 problems.append(
-                    f"noticia mas reciente tiene {news_age_hours:.1f}h "
+                    f"ultima carga de noticias hace {news_age_hours:.1f}h "
                     f"(umbral {MAX_NEWS_AGE_HOURS}h)"
                 )
 
@@ -99,7 +104,7 @@ def check_source_freshness(**context):
                 """
                 SELECT
                     COUNT(*),
-                    EXTRACT(EPOCH FROM (NOW() - MAX(timestamp))) / 3600
+                    EXTRACT(EPOCH FROM (NOW() - MAX(created_at))) / 3600
                 FROM stock_prices
                 """
             )
@@ -109,7 +114,7 @@ def check_source_freshness(**context):
                 problems.append("stock_prices esta vacia")
             elif price_age_hours is not None and price_age_hours > MAX_PRICE_AGE_HOURS:
                 problems.append(
-                    f"precio mas reciente tiene {price_age_hours:.1f}h "
+                    f"ultima carga de precios hace {price_age_hours:.1f}h "
                     f"(umbral {MAX_PRICE_AGE_HOURS}h)"
                 )
 
@@ -186,7 +191,10 @@ integrity_check = PythonOperator(
 dbt_test = BashOperator(
     task_id="dbt_test",
     bash_command=(
+        # log/target a /tmp: el usuario airflow no puede escribir en el
+        # proyecto dbt montado desde el host.
         f"cd {DBT_PROJECT_DIR} && "
+        f"DBT_LOG_PATH=/tmp/dbt/logs DBT_TARGET_PATH=/tmp/dbt/target "
         f"dbt test --profiles-dir {DBT_PROFILES_DIR} --target prod"
     ),
     dag=dag,

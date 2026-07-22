@@ -1,17 +1,29 @@
-# Imagen de Airflow con dbt instalado.
+# Imagen de Airflow con dbt y las dependencias de ingesta.
 #
-# Los DAGs invocan dbt via BashOperator, asi que el binario tiene que existir
-# dentro del contenedor. Se construye una imagen en vez de usar
-# _PIP_ADDITIONAL_REQUIREMENTS para que las dependencias queden fijadas y la
-# instalacion no se rehaga en cada arranque del contenedor.
+# El scheduler ejecuta tanto dbt (BashOperator) como los scripts de ingesta
+# (ingestion/backfill.py), asi que ambos toolchains tienen que existir dentro
+# del contenedor. Se construye una imagen en vez de usar
+# _PIP_ADDITIONAL_REQUIREMENTS para que las versiones queden fijadas y la
+# instalacion no se rehaga en cada arranque.
 
-FROM apache/airflow:2.7.1
+# Variante python3.11 (no la 3.8 por defecto): alinea el runtime con el resto
+# del stack (backend y dbt son 3.11) y evita que deps modernas de la ingesta
+# —yfinance y su cadena— rompan por sintaxis de anotaciones 3.9+ en 3.8.
+FROM apache/airflow:2.7.1-python3.11
 
 USER airflow
 
-# dbt-core y dbt-postgres comparten resolucion de dependencias con Airflow;
-# se instalan en el mismo entorno respetando el constraints file de Airflow
-# para no romper las versiones que la imagen ya trae.
+# dbt-core 1.7 usa MessageToJson(including_default_value_fields=...), argumento
+# que protobuf 5 renombro: sin el pin, dbt completa el trabajo y luego crashea
+# al emitir el reporte final. Mismo pin que dbt/requirements.txt.
 RUN pip install --no-cache-dir \
+    "protobuf>=4.25.0,<5.0.0" \
     dbt-core==1.7.0 \
     dbt-postgres==1.7.0
+
+# Dependencias de ingestion/backfill.py. yfinance no tiene limites de rate
+# (a diferencia de Alpha Vantage), por eso el DAG lo usa para los precios.
+RUN pip install --no-cache-dir \
+    yfinance==0.2.40 \
+    textblob==0.18.0 \
+    requests==2.31.0
