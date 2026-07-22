@@ -101,8 +101,10 @@ Thumbs.db
 # =============================================================================
 # ARCHIVOS DE BACKUP Y DATOS
 # =============================================================================
+# Solo dumps/backups de base — NO el SQL fuente. La regla `*.sql` anterior
+# ignoraba todos los modelos de dbt, el esquema (init-db.sql) y los seeds, y
+# por eso nunca se versionaron.
 *.sql.gz
-*.sql
 db_backups/
 backup/
 *.backup
