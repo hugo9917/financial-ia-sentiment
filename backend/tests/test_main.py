@@ -184,10 +184,10 @@ def test_timeline_preserves_null_sentiment_for_hours_without_news(client, monkey
 # =============================================================================
 
 
-def test_correlation_exposes_significance_flag(client, monkeypatch):
+def test_correlation_exposes_confidence_interval_and_significance(client, monkeypatch):
     """
-    Un coeficiente calculado sobre muestra chica no debe presentarse igual que
-    uno solido: is_significant es parte del contrato.
+    El contrato incluye el IC y la significancia estadistica, no solo el
+    coeficiente: un r sin su intervalo no es interpretable.
     """
     monkeypatch.setattr(db, "table_exists", lambda table, schema: True)
     monkeypatch.setattr(
@@ -196,17 +196,22 @@ def test_correlation_exposes_significance_flag(client, monkeypatch):
         lambda query, params=None: [
             {
                 "symbol": "AAPL",
-                "total_hours": 5,
-                "hours_with_news": 3,
-                "total_news_count": 7,
-                "mean_sentiment_score": 0.2,
-                "mean_hour_return_percent": 0.5,
-                "volatility_hour_return_percent": 1.1,
-                "corr_sentiment_return_same_hour": 0.9,
-                "corr_sentiment_return_lagged": None,
-                "is_correlation_significant": False,
-                "first_hour": "2026-07-21T06:00:00Z",
-                "last_hour": "2026-07-21T10:00:00Z",
+                "total_hours": 41,
+                "hours_with_news": 41,
+                "total_news_count": 52,
+                "mean_sentiment_score": 0.08,
+                "mean_hour_return_percent": 0.03,
+                "volatility_hour_return_percent": 0.59,
+                "corr_same_hour": 0.11,
+                "corr_lagged": 0.20,
+                "corr_lagged_ci_low": -0.11,
+                "corr_lagged_ci_high": 0.48,
+                "t_statistic_lagged": 1.29,
+                "n_lagged": 41,
+                "is_lagged_significant": False,
+                "has_sufficient_sample": True,
+                "first_hour": "2026-04-24T13:00:00",
+                "last_hour": "2026-07-21T19:00:00",
             }
         ],
     )
@@ -214,8 +219,47 @@ def test_correlation_exposes_significance_flag(client, monkeypatch):
     item = client.get("/api/correlation/analysis").json()["correlation_analysis"][0]
 
     assert item["symbol"] == "AAPL"
+    # El IC cruza el cero -> no significativo, aunque r=0.20 parezca "alto".
+    assert item["correlation_lagged_ci"] == [-0.11, 0.48]
     assert item["is_significant"] is False
-    assert item["correlation_lagged"] is None
+    assert item["n_observations"] == 41
+
+
+def test_backtest_reports_symbols_beating_buy_hold(client, monkeypatch):
+    monkeypatch.setattr(db, "table_exists", lambda table, schema: True)
+    monkeypatch.setattr(
+        db,
+        "fetch_all",
+        lambda query, params=None: [
+            {
+                "symbol": "NVDA",
+                "total_hours": 420,
+                "hours_in_market": 20,
+                "strategy_cum_return": 4.0,
+                "buy_hold_cum_return": 2.19,
+                "excess_return": 1.81,
+                "hit_rate_percent": 60.0,
+                "avg_hourly_strategy_return": 0.01,
+                "strategy_return_stddev": 0.5,
+            },
+            {
+                "symbol": "AAPL",
+                "total_hours": 420,
+                "hours_in_market": 20,
+                "strategy_cum_return": 2.74,
+                "buy_hold_cum_return": 13.02,
+                "excess_return": -10.28,
+                "hit_rate_percent": 60.0,
+                "avg_hourly_strategy_return": 0.005,
+                "strategy_return_stddev": 0.4,
+            },
+        ],
+    )
+
+    body = client.get("/api/correlation/backtest").json()
+
+    assert body["symbols"] == 2
+    assert body["symbols_beating_buy_hold"] == 1
 
 
 # =============================================================================
@@ -252,6 +296,54 @@ def test_news_filter_by_sentiment_is_passed_through(client, monkeypatch):
 
     assert "sentiment_category = %s" in captured["query"]
     assert captured["params"] == ("positive", 10)
+
+
+# =============================================================================
+# OBSERVABILIDAD
+# =============================================================================
+
+
+def test_pipeline_health_returns_503_when_model_missing(client, monkeypatch):
+    monkeypatch.setattr(db, "table_exists", lambda table, schema: False)
+
+    response = client.get("/api/pipeline/health")
+
+    assert response.status_code == 503
+    assert "dbt build" in response.json()["detail"]
+
+
+def test_pipeline_health_overall_is_worst_source(client, monkeypatch):
+    """El estado global es el peor: una fuente en error hunde el conjunto."""
+    monkeypatch.setattr(db, "table_exists", lambda table, schema: True)
+    monkeypatch.setattr(
+        db,
+        "fetch_all",
+        lambda query, params=None: [
+            {
+                "source_name": "stock_prices",
+                "row_count": 2940,
+                "last_loaded_at": "2026-07-21T22:00:00",
+                "last_event_at": "2026-07-21T19:30:00",
+                "hours_since_last_load": 1.5,
+                "hours_since_last_event": 4.5,
+                "freshness_status": "ok",
+            },
+            {
+                "source_name": "news_with_sentiment",
+                "row_count": 176,
+                "last_loaded_at": "2026-07-20T10:00:00",
+                "last_event_at": "2026-07-20T09:00:00",
+                "hours_since_last_load": 30.0,
+                "hours_since_last_event": 31.0,
+                "freshness_status": "error",
+            },
+        ],
+    )
+
+    body = client.get("/api/pipeline/health").json()
+
+    assert body["overall_status"] == "error"
+    assert len(body["sources"]) == 2
 
 
 # =============================================================================

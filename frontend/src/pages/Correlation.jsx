@@ -122,27 +122,42 @@ const Correlation = () => {
                         <thead>
                             <tr style={{ backgroundColor: '#f8f9fa', borderBottom: '2px solid #e9ecef' }}>
                                 <th style={{ padding: '10px', textAlign: 'left' }}>Símbolo</th>
-                                <th style={{ padding: '10px', textAlign: 'right' }}>Horas c/ noticias</th>
+                                <th style={{ padding: '10px', textAlign: 'right' }}>n</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Misma hora</th>
                                 <th style={{ padding: '10px', textAlign: 'right' }}>Rezagada</th>
+                                <th style={{ padding: '10px', textAlign: 'center' }}>IC 95% (rezagada)</th>
                                 <th style={{ padding: '10px', textAlign: 'center' }}>Significativa</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((r) => (
-                                <tr key={r.symbol} style={{ borderBottom: '1px solid #eee' }}>
-                                    <td style={{ padding: '10px', fontWeight: 'bold' }}>{r.symbol}</td>
-                                    <td style={{ padding: '10px', textAlign: 'right' }}>{r.hours_with_news}</td>
-                                    <td style={{ padding: '10px', textAlign: 'right' }}>{fmt(r.correlation_same_hour)}</td>
-                                    <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#3498db' }}>{fmt(r.correlation_lagged)}</td>
-                                    <td style={{ padding: '10px', textAlign: 'center' }}>
-                                        {r.is_significant ? '✓' : '—'}
-                                    </td>
-                                </tr>
-                            ))}
+                            {rows.map((r) => {
+                                const ci = r.correlation_lagged_ci || [null, null];
+                                return (
+                                    <tr key={r.symbol} style={{ borderBottom: '1px solid #eee' }}>
+                                        <td style={{ padding: '10px', fontWeight: 'bold' }}>{r.symbol}</td>
+                                        <td style={{ padding: '10px', textAlign: 'right' }}>{r.n_observations ?? '—'}</td>
+                                        <td style={{ padding: '10px', textAlign: 'right' }}>{fmt(r.correlation_same_hour)}</td>
+                                        <td style={{ padding: '10px', textAlign: 'right', fontWeight: 'bold', color: '#3498db' }}>{fmt(r.correlation_lagged)}</td>
+                                        <td style={{ padding: '10px', textAlign: 'center', color: '#7f8c8d', fontSize: '0.9rem' }}>
+                                            [{fmt(ci[0])}, {fmt(ci[1])}]
+                                        </td>
+                                        <td style={{ padding: '10px', textAlign: 'center' }}>
+                                            {r.is_significant
+                                                ? <span style={{ color: '#2ecc71', fontWeight: 'bold' }}>✓</span>
+                                                : <span style={{ color: '#95a5a6' }}>—</span>}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
+                <p style={{ fontSize: '0.85rem', color: '#7f8c8d', marginTop: '12px', lineHeight: '1.5' }}>
+                    El intervalo de confianza del 95% (Fisher z) es lo que decide la
+                    significancia: si cruza el 0, el coeficiente no se distingue del ruido.
+                    Con la muestra actual, ninguna correlación es significativa —
+                    la lectura honesta.
+                </p>
             </div>
         </div>
     );
