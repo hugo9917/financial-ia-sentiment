@@ -135,7 +135,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
       # --target explicito: ambos Dockerfile son multi-stage y su ultima etapa
       # es de tooling (development-tools / analyze). Sin target, CI construiria
       # una imagen distinta de la que despliega docker-compose.
